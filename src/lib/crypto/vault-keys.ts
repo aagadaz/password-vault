@@ -63,24 +63,39 @@ export async function createAccount(
   return { material, session: { authKey, vaultKey } };
 }
 
-/** Déverrouillage : re-dérive les clés et déballe la clé de vault. */
+/**
+ * Dérive authKey + encKey depuis le mot de passe et le sel (UN seul Argon2id).
+ * Sert au login : on envoie authKey au serveur, on garde encKey pour déballer.
+ */
+export async function deriveAccountKeys(
+  password: string,
+  kdfSalt: string,
+  kdfParams: KdfParams,
+): Promise<{ authKey: string; encKey: CryptoKey }> {
+  const master = await deriveMasterKey(password, base64ToBytes(kdfSalt), kdfParams);
+  const { authKey, encKey } = await deriveSubKeys(master);
+  master.fill(0); // effacement "au mieux" (le GC JS ne garantit rien)
+  return { authKey: bytesToBase64(authKey), encKey };
+}
+
+/**
+ * Déballe la clé de vault. Si encKey est fausse (mauvais mot de passe), le tag
+ * GCM ne correspond pas : DecryptionError. C'est notre "vérification" du mot de passe.
+ */
+export async function unwrapVaultKey(encKey: CryptoKey, wrapped: EncryptedBlob): Promise<CryptoKey> {
+  const raw = await decrypt(encKey, wrapped, VAULT_KEY_AAD);
+  const vaultKey = await importVaultKey(raw);
+  raw.fill(0);
+  return vaultKey;
+}
+
+/** Déverrouillage local (session déjà ouverte) : re-dérive et déballe. */
 export async function unlock(
   password: string,
   material: AccountKeyMaterial,
 ): Promise<UnlockedSession> {
-  const master = await deriveMasterKey(
-    password,
-    base64ToBytes(material.kdfSalt),
-    material.kdfParams,
-  );
-  const { authKey, encKey } = await deriveSubKeys(master);
-  master.fill(0);
-  // Si le mot de passe est faux, encKey est fausse et le tag GCM ne correspond
-  // pas : decrypt lève DecryptionError. C'est notre "vérification" du mot de passe.
-  const raw = await decrypt(encKey, material.wrappedVaultKey, VAULT_KEY_AAD);
-  const vaultKey = await importVaultKey(raw);
-  raw.fill(0);
-  return { authKey: bytesToBase64(authKey), vaultKey };
+  const { authKey, encKey } = await deriveAccountKeys(password, material.kdfSalt, material.kdfParams);
+  return { authKey, vaultKey: await unwrapVaultKey(encKey, material.wrappedVaultKey) };
 }
 
 /**
