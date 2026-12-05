@@ -48,10 +48,17 @@ export const api = {
     request<{ kdfSalt: string; kdfParams: KdfParams }>("POST", "/api/auth/prelogin", { email }),
   register: (body: Omit<Account, "email"> & { email: string; authKey: string }) =>
     request<{ ok: true }>("POST", "/api/auth/register", body),
-  login: (email: string, authKey: string) =>
-    request<{ wrappedVaultKey: EncryptedBlob }>("POST", "/api/auth/login", { email, authKey }),
+  login: (email: string, authKey: string, totp?: string) =>
+    request<{ wrappedVaultKey: EncryptedBlob }>("POST", "/api/auth/login", { email, authKey, ...(totp ? { totp } : {}) }),
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout", {}),
   account: () => request<Account>("GET", "/api/account"),
+  changePassword: (body: { currentAuthKey: string; newAuthKey: string } & Omit<Account, "email">) =>
+    request<{ ok: true }>("POST", "/api/account/password", body),
+  twoFactorStatus: () => request<{ enabled: boolean; recoveryCodesLeft: number }>("GET", "/api/account/2fa"),
+  twoFactorSetup: () => request<{ secret: string; uri: string }>("POST", "/api/account/2fa/setup", {}),
+  twoFactorEnable: (code: string) => request<{ recoveryCodes: string[] }>("POST", "/api/account/2fa/enable", { code }),
+  twoFactorDisable: (authKey: string, code: string) =>
+    request<{ ok: true }>("POST", "/api/account/2fa/disable", { authKey, code }),
   listItems: (since?: string) =>
     request<{ items: RemoteItem[]; serverTime: string }>(
       "GET",
@@ -77,6 +84,10 @@ export function errorMessage(err: unknown): string {
         return "Cet email est déjà utilisé.";
       case "revision_conflict":
         return "Cette entrée a été modifiée sur un autre appareil. La liste a été rechargée, refais ta modification.";
+      case "invalid_totp":
+        return "Code de vérification incorrect ou déjà utilisé.";
+      case "totp_required":
+        return "Entre le code de ton application d'authentification.";
       case "unauthenticated":
         return "Session expirée, reconnecte-toi.";
       default:

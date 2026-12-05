@@ -36,6 +36,14 @@ export const users = pgTable(
     /** Anti-bruteforce en ligne. */
     failedLogins: integer("failed_logins").notNull().default(0),
     lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    /** 2FA : secret TOTP chiffré par le serveur (secretbox), null si désactivée. */
+    totpSecret: text("totp_secret"),
+    /** Secret en cours d'activation, pas encore confirmé par un premier code. */
+    totpPendingSecret: text("totp_pending_secret"),
+    /** Dernier pas de temps accepté : interdit de rejouer un code déjà utilisé. */
+    totpLastStep: integer("totp_last_step"),
+    /** HMAC des codes de secours restants (usage unique). */
+    recoveryCodes: jsonb("recovery_codes").$type<string[]>(),
     ...timestamps,
   },
   (t) => [uniqueIndex("users_email_unique").on(sql`lower(${t.email})`)],

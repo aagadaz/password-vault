@@ -68,6 +68,7 @@ button.link { background: none; border: none; color: var(--accent); padding: 4px
 
 /* Vault */
 .vault { height: 100dvh; display: flex; flex-direction: column; }
+.topbar strong { white-space: nowrap; }
 .topbar {
   display: flex; justify-content: space-between; align-items: center; gap: 12px;
   padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface);
@@ -110,4 +111,11 @@ button.link { background: none; border: none; color: var(--accent); padding: 4px
   .panel { padding: 16px; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
   .back { display: inline-block; }
   .hide-mobile { display: none; }
+  .topbar { padding-left: 12px; padding-right: 12px; }
+  .topbar button { padding: 7px 10px; }
 }
+
+/* Réglages de sécurité */
+.stack { display: flex; flex-direction: column; gap: 10px; }
+.qr { background: #fff; border-radius: 8px; align-self: flex-start; }
+.codes { white-space: pre; }

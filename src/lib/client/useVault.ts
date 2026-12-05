@@ -111,12 +111,31 @@ export function useVault() {
     await becomeUnlocked(session.vaultKey, mail);
   };
 
+  /** Clés dérivées gardées le temps de saisir le code 2FA (évite un 2e Argon2id). */
+  const pendingLogin = useRef<{ mail: string; authKey: string; encKey: CryptoKey } | null>(null);
+
   const login = async (mail: string, password: string) => {
     await nextFrame();
     const pre = await api.prelogin(mail);
     const { authKey, encKey } = await deriveAccountKeys(password, pre.kdfSalt, pre.kdfParams);
-    const { wrappedVaultKey } = await api.login(mail, authKey);
-    await becomeUnlocked(await unwrapVaultKey(encKey, wrappedVaultKey), mail);
+    pendingLogin.current = { mail, authKey, encKey };
+    await finishLogin();
+  };
+
+  const finishLogin = async (totp?: string) => {
+    const p = pendingLogin.current;
+    if (!p) throw new Error("Aucune connexion en cours");
+    try {
+      const { wrappedVaultKey } = await api.login(p.mail, p.authKey, totp);
+      pendingLogin.current = null;
+      await becomeUnlocked(await unwrapVaultKey(p.encKey, wrappedVaultKey), p.mail);
+    } catch (err) {
+      // On garde les clés uniquement si le serveur attend un code 2FA.
+      if (!(err instanceof ApiError && (err.code === "totp_required" || err.code === "invalid_totp"))) {
+        pendingLogin.current = null;
+      }
+      throw err;
+    }
   };
 
   const unlock = async (password: string) => {
@@ -185,7 +204,7 @@ export function useVault() {
       setItems((prev) => prev.filter((i) => i.id !== id));
     });
 
-  return { status, email, items, register, login, unlock, lock, logout, addItem, updateItem, deleteItem, sync };
+  return { status, email, items, register, login, finishLogin, unlock, lock, logout, addItem, updateItem, deleteItem, sync };
 }
 
 function sortItems(list: DecryptedItem[]) {

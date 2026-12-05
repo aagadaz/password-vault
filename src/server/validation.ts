@@ -35,7 +35,17 @@ export const RegisterBody = z.strictObject({
   wrappedVaultKey: EncryptedBlobSchema,
 });
 
-export const LoginBody = z.strictObject({ email: Email, authKey: AuthKey });
+/** Code TOTP (6 chiffres) ou code de secours (XXXX-XXXX). */
+const SecondFactor = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^(\d{6}|[A-Z2-7]{4}-[A-Z2-7]{4})$/, "code invalide");
+
+export const LoginBody = z.strictObject({ email: Email, authKey: AuthKey, totp: SecondFactor.optional() });
+
+export const EnableTotpBody = z.strictObject({ code: z.string().regex(/^\d{6}$/) });
+export const DisableTotpBody = z.strictObject({ authKey: AuthKey, code: SecondFactor });
 
 export const ChangePasswordBody = z.strictObject({
   currentAuthKey: AuthKey,

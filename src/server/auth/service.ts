@@ -11,6 +11,7 @@ import { HttpError } from "../errors";
 import type { ChangePasswordBody, LoginBody, RegisterBody } from "../validation";
 import { fakeSalt, hashAuthKey, verifyAuthKey } from "./hash";
 import { createSession, deleteOtherSessions } from "./sessions";
+import { checkSecondFactor } from "./two-factor";
 
 const byEmail = (email: string) => eq(sql`lower(${users.email})`, email);
 
@@ -53,6 +54,15 @@ export function lockoutDelayMs(failedLogins: number): number {
   return Math.min(2 ** (failedLogins - 5), 60) * 60_000;
 }
 
+async function registerFailure(db: DB, userId: string, previous: number) {
+  const failed = previous + 1;
+  const delay = lockoutDelayMs(failed);
+  await db
+    .update(users)
+    .set({ failedLogins: failed, lockedUntil: delay ? new Date(Date.now() + delay) : null })
+    .where(eq(users.id, userId));
+}
+
 export async function login(db: DB, body: z.infer<typeof LoginBody>, userAgent: string | null) {
   const [u] = await db.select().from(users).where(byEmail(body.email)).limit(1);
   if (!u) {
@@ -63,13 +73,17 @@ export async function login(db: DB, body: z.infer<typeof LoginBody>, userAgent: 
     throw new HttpError(429, "account_locked", u.lockedUntil.toISOString());
   }
   if (!verifyAuthKey(body.authKey, u.authHash)) {
-    const failed = u.failedLogins + 1;
-    const delay = lockoutDelayMs(failed);
-    await db
-      .update(users)
-      .set({ failedLogins: failed, lockedUntil: delay ? new Date(Date.now() + delay) : null })
-      .where(eq(users.id, u.id));
+    await registerFailure(db, u.id, u.failedLogins);
     throw new HttpError(401, "invalid_credentials");
+  }
+  // Mot de passe correct : on vérifie le 2e facteur SEULEMENT maintenant, pour ne
+  // pas révéler à un inconnu si la 2FA est activée sur ce compte.
+  if (u.totpSecret) {
+    if (!body.totp) throw new HttpError(401, "totp_required");
+    if (!(await checkSecondFactor(db, u, body.totp))) {
+      await registerFailure(db, u.id, u.failedLogins);
+      throw new HttpError(401, "invalid_totp");
+    }
   }
   if (u.failedLogins > 0) {
     await db.update(users).set({ failedLogins: 0, lockedUntil: null }).where(eq(users.id, u.id));

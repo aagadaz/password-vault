@@ -1,6 +1,6 @@
 "use client";
 import { useState, type FormEvent } from "react";
-import { errorMessage } from "@/lib/client/api";
+import { ApiError, errorMessage } from "@/lib/client/api";
 
 type Mode = "login" | "register" | "unlock";
 
@@ -8,6 +8,7 @@ interface Props {
   mode: Mode;
   email?: string;
   onLogin: (email: string, password: string) => Promise<void>;
+  onTotp: (code: string) => Promise<void>;
   onRegister: (email: string, password: string) => Promise<void>;
   onUnlock: (password: string) => Promise<void>;
   onLogout: () => Promise<void>;
@@ -15,13 +16,15 @@ interface Props {
 
 const MIN_MASTER_LENGTH = 12;
 
-export function AuthScreen({ mode: initialMode, email: knownEmail, onLogin, onRegister, onUnlock, onLogout }: Props) {
+export function AuthScreen({ mode: initialMode, email: knownEmail, onLogin, onTotp, onRegister, onUnlock, onLogout }: Props) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [email, setEmail] = useState(knownEmail ?? "");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [needTotp, setNeedTotp] = useState(false);
+  const [totp, setTotp] = useState("");
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -32,12 +35,20 @@ export function AuthScreen({ mode: initialMode, email: knownEmail, onLogin, onRe
     }
     setBusy(true);
     try {
-      if (mode === "login") await onLogin(email.trim(), password);
+      if (mode === "login" && needTotp) await onTotp(totp.trim());
+      else if (mode === "login") await onLogin(email.trim(), password);
       else if (mode === "register") await onRegister(email.trim(), password);
       else await onUnlock(password);
     } catch (err) {
-      setError(errorMessage(err));
-      setPassword("");
+      if (err instanceof ApiError && (err.code === "totp_required" || err.code === "invalid_totp")) {
+        setNeedTotp(true);
+        setTotp("");
+        if (err.code === "invalid_totp") setError(errorMessage(err));
+      } else {
+        setError(errorMessage(err));
+        setPassword("");
+        setNeedTotp(false);
+      }
     } finally {
       setBusy(false);
     }
@@ -69,6 +80,21 @@ export function AuthScreen({ mode: initialMode, email: knownEmail, onLogin, onRe
             onChange={(e) => setPassword(e.target.value)}
           />
         </label>
+        {needTotp && (
+          <label>
+            Code de vérification (ou code de secours)
+            <input
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              autoFocus
+              required
+              maxLength={9}
+              value={totp}
+              onChange={(e) => setTotp(e.target.value)}
+              placeholder="123456"
+            />
+          </label>
+        )}
         {mode === "register" && (
           <>
             <label>
@@ -83,7 +109,7 @@ export function AuthScreen({ mode: initialMode, email: knownEmail, onLogin, onRe
         )}
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>
-          {busy ? "Dérivation de la clé…" : mode === "register" ? "Créer le vault" : mode === "login" ? "Se connecter" : "Déverrouiller"}
+          {busy ? "Dérivation de la clé…" : mode === "register" ? "Créer le vault" : mode === "login" ? (needTotp ? "Valider le code" : "Se connecter") : "Déverrouiller"}
         </button>
         {mode === "login" && (
           <button type="button" className="link" onClick={() => { setMode("register"); setError(null); }}>

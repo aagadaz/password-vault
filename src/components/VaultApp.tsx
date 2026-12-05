@@ -17,6 +17,7 @@ export function VaultApp() {
         mode={v.status === "locked" ? "unlock" : "login"}
         email={v.email}
         onLogin={v.login}
+        onTotp={v.finishLogin}
         onRegister={v.register}
         onUnlock={v.unlock}
         onLogout={v.logout}

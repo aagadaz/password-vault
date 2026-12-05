@@ -4,6 +4,7 @@ import type { DecryptedItem } from "@/lib/client/useVault";
 import type { VaultItem } from "@/lib/crypto/items";
 import { ItemDetail } from "./ItemDetail";
 import { ItemEditor } from "./ItemEditor";
+import { SecurityPanel } from "./SecurityPanel";
 
 interface Props {
   email: string;
@@ -15,7 +16,7 @@ interface Props {
   onDelete: (id: string) => Promise<void>;
 }
 
-type Panel = { kind: "none" } | { kind: "view"; id: string } | { kind: "edit"; id: string } | { kind: "new" };
+type Panel = { kind: "none" } | { kind: "view"; id: string } | { kind: "edit"; id: string } | { kind: "new" } | { kind: "security" };
 
 export function VaultScreen({ email, items, onLock, onLogout, onAdd, onUpdate, onDelete }: Props) {
   const [query, setQuery] = useState("");
@@ -39,6 +40,7 @@ export function VaultScreen({ email, items, onLock, onLogout, onAdd, onUpdate, o
         <strong>🔐 Vault</strong>
         <span className="muted small hide-mobile">{email}</span>
         <div className="row">
+          <button onClick={() => setPanel({ kind: "security" })}>Sécurité</button>
           <button onClick={onLock} title="Verrouiller">Verrouiller</button>
           <button className="link" onClick={() => void onLogout()}>Déconnexion</button>
         </div>
@@ -108,6 +110,7 @@ export function VaultScreen({ email, items, onLock, onLogout, onAdd, onUpdate, o
               }}
             />
           )}
+          {panel.kind === "security" && <SecurityPanel onBack={() => setPanel({ kind: "none" })} />}
           {panel.kind === "none" && <p className="empty hide-mobile">Sélectionne une entrée.</p>}
         </main>
       </div>

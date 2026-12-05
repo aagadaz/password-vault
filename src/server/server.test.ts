@@ -29,6 +29,10 @@ import * as accountRoute from "@/app/api/account/route";
 import * as passwordRoute from "@/app/api/account/password/route";
 import * as itemsRoute from "@/app/api/items/route";
 import * as itemRoute from "@/app/api/items/[id]/route";
+import * as tfaSetupRoute from "@/app/api/account/2fa/setup/route";
+import * as tfaEnableRoute from "@/app/api/account/2fa/enable/route";
+import * as tfaDisableRoute from "@/app/api/account/2fa/disable/route";
+import { hotp, timeStep } from "./auth/totp";
 
 const ORIGIN = "https://vault.test";
 // Le serveur impose ≥ 19 Mio : on prend le plancher pour des tests rapides.
@@ -298,5 +302,49 @@ describe("Parcours complet zero-knowledge", () => {
     const u = await unlock("nouveau", acc.body);
     const items = (await call(itemsRoute.GET, "GET", "/api/items")).body.items;
     expect((await decryptItem(u.vaultKey, id, items[0].blob)).name).toBe("Banque");
+  });
+});
+
+describe("Double authentification (TOTP)", () => {
+  const loginWith = async (email: string, password: string, totp?: string) => {
+    cookie = "";
+    const pre = await call(preloginRoute.POST, "POST", "/api/auth/prelogin", { email });
+    const { authKey } = await deriveAuthKeyOnly(password, pre.body);
+    return call(loginRoute.POST, "POST", "/api/auth/login", { email, authKey, ...(totp ? { totp } : {}) });
+  };
+
+  it("activation, connexion avec code, anti-rejeu, codes de secours, désactivation", async () => {
+    const { session } = await signUp("moi@exemple.fr", "maitre");
+    const setup = await call(tfaSetupRoute.POST, "POST", "/api/account/2fa/setup", {});
+    expect(setup.body.uri).toMatch(/^otpauth:\/\/totp\//);
+    const secret: string = setup.body.secret;
+
+    // Le secret est chiffré en base, pas en clair.
+    const [row] = await db.select().from(users);
+    expect(row!.totpPendingSecret).not.toContain(secret);
+
+    expect((await call(tfaEnableRoute.POST, "POST", "/api/account/2fa/enable", { code: "000000" })).status).toBe(400);
+    const prevStep = hotp(secret, timeStep() - 1); // code de la fenêtre précédente, accepté (±30 s)
+    const enabled = await call(tfaEnableRoute.POST, "POST", "/api/account/2fa/enable", { code: prevStep });
+    expect(enabled.status).toBe(200);
+    const recovery: string[] = enabled.body.recoveryCodes;
+    expect(recovery).toHaveLength(8);
+
+    // Sans code : refus explicite, mais seulement APRÈS un mot de passe correct.
+    expect((await loginWith("moi@exemple.fr", "maitre")).body.error).toBe("totp_required");
+    expect((await loginWith("moi@exemple.fr", "faux")).body.error).toBe("invalid_credentials");
+    expect((await loginWith("moi@exemple.fr", "maitre", "123456")).body.error).toBe("invalid_totp");
+
+    const code = hotp(secret, timeStep());
+    expect((await loginWith("moi@exemple.fr", "maitre", code)).status).toBe(200);
+    expect((await loginWith("moi@exemple.fr", "maitre", code)).body.error).toBe("invalid_totp"); // rejeu
+
+    expect((await loginWith("moi@exemple.fr", "maitre", recovery[0]!.toLowerCase())).status).toBe(200);
+    expect((await loginWith("moi@exemple.fr", "maitre", recovery[0])).body.error).toBe("invalid_totp"); // usage unique
+
+    expect((await loginWith("moi@exemple.fr", "maitre", recovery[1])).status).toBe(200);
+    const off = await call(tfaDisableRoute.POST, "POST", "/api/account/2fa/disable", { authKey: session.authKey, code: recovery[2] });
+    expect(off.status).toBe(200);
+    expect((await loginWith("moi@exemple.fr", "maitre")).status).toBe(200);
   });
 });
